@@ -1085,11 +1085,15 @@ def patch_ppl_pmap_cs_allow_untrusted(fk: FilesetKernel) -> None:
     that are not in a TrustCache by jumping to `mov w0, #0x15; b ret` (silently returning
     EPERM -> SIGKILL 137 with no crash log).
 
-    Rewriting that single rejection block to assign trust level 8
-    (PMAP_CS_IN_LOADED_TRUST_CACHE, which is also PMAP_CS_LOWEST_PLATFORM_BINARY_TRUST
-    inside PPL) and rejoin the normal CodeDirectory validation path
-    (`str w8, [sp, #0x2c]; b validate_cd`) preserves full CD integrity & page-hash
-    verification while allowing ad-hoc & Developer ID binaries outside TrustCache.
+    Rewriting that single rejection block to assign trust level 9
+    (PMAP_CS_IN_LOADED_TRUST_CACHE, also PMAP_CS_LOWEST_PLATFORM_BINARY_TRUST; the
+    production pmap_cs_trust_t enum carries the internal-code entry
+    PMAP_CS_ENGINEERING_SIGNED_WITH_CMS at 8, so the old value 8 sat one level below
+    platform-binary trust: on j420 a bundled dylib's __TEXT mapped r--/rw- and the
+    first call died with CODESIGNING 2 / Invalid Page; 9 fixes it) and rejoin the
+    normal CodeDirectory validation path (`str w8, [sp, #0x2c]; b validate_cd`)
+    preserves full CD integrity & page-hash verification while allowing ad-hoc &
+    Developer ID binaries and their bundled dylibs outside TrustCache.
     """
     ppl = fk.entries["com.apple.kernel"].segments["__PPLTEXT"]
     hits: list[tuple[int, int]] = []  # (rej_va, join_va)
@@ -1119,7 +1123,7 @@ def patch_ppl_pmap_cs_allow_untrusted(fk: FilesetKernel) -> None:
     import os
 
     dev_trust = os.environ.get("MACOSONIPAD_DEV_TRUST", "0") == "1"
-    trust_val = 0xA if dev_trust else 0x8  # 0xa = PMAP_CS_IN_STATIC_TRUST_CACHE (dev iteration without TrustCache rebuilds)
+    trust_val = 0xA if dev_trust else 0x9  # 0x9 = PMAP_CS_IN_LOADED_TRUST_CACHE (lowest platform-binary trust); 0xa = PMAP_CS_IN_STATIC_TRUST_CACHE
     fk.patch_u32(
         "ppl.pmap_cs_allow_untrusted_trust",
         rej_va,
